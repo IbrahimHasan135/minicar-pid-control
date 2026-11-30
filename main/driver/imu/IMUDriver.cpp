@@ -4,6 +4,7 @@
 #include <cmath>
 
 #include "config/IMUHardwareConfig.hpp"
+#include "esp_log.h"
 
 namespace minicar::driver {
 
@@ -29,6 +30,22 @@ constexpr float GAUSS_TO_MICROTESLA = 100.0f;
 constexpr float MAGNETOMETER_XY_LSB_PER_GAUSS = 1100.0f;
 constexpr float MAGNETOMETER_Z_LSB_PER_GAUSS = 980.0f;
 constexpr float PI = 3.14159265358979323846f;
+constexpr char TAG[] = "IMUDriver";
+
+void scanI2cBus(const i2c_master_bus_handle_t bus)
+{
+    ESP_LOGW(TAG, "scanning I2C bus for responding 7-bit addresses");
+    bool found = false;
+    for (uint8_t address = 0x08; address <= 0x77; ++address) {
+        if (i2c_master_probe(bus, address, 20) == ESP_OK) {
+            ESP_LOGI(TAG, "I2C device detected at 0x%02X", address);
+            found = true;
+        }
+    }
+    if (!found) {
+        ESP_LOGE(TAG, "I2C scan found no devices; check power, GND, SDA and SCL");
+    }
+}
 
 int16_t littleEndianInt16(const uint8_t low, const uint8_t high)
 {
@@ -60,17 +77,47 @@ esp_err_t IMUDriver::init()
 
     esp_err_t result = i2c_new_master_bus(&bus_config, &bus_);
     if (result != ESP_OK) {
+        ESP_LOGE(
+            TAG,
+            "I2C bus init failed: SDA=GPIO%d SCL=GPIO%d error=%s (0x%x)",
+            static_cast<int>(config::imu_hardware::SDA_GPIO),
+            static_cast<int>(config::imu_hardware::SCL_GPIO),
+            esp_err_to_name(result),
+            static_cast<unsigned>(result));
         return result;
     }
+    ESP_LOGI(
+        TAG,
+        "I2C bus ready: port=%d SDA=GPIO%d SCL=GPIO%d frequency=%lu Hz",
+        static_cast<int>(I2C_NUM_0),
+        static_cast<int>(config::imu_hardware::SDA_GPIO),
+        static_cast<int>(config::imu_hardware::SCL_GPIO),
+        static_cast<unsigned long>(I2C_FREQUENCY_HZ));
 
     result = i2c_master_probe(bus_, ACCELEROMETER_ADDRESS, I2C_TIMEOUT_MS);
     if (result != ESP_OK) {
+        ESP_LOGE(
+            TAG,
+            "accelerometer probe failed at 0x%02X: %s (0x%x)",
+            ACCELEROMETER_ADDRESS,
+            esp_err_to_name(result),
+            static_cast<unsigned>(result));
+        scanI2cBus(bus_);
         return result;
     }
+    ESP_LOGI(TAG, "accelerometer detected at 0x%02X", ACCELEROMETER_ADDRESS);
     result = i2c_master_probe(bus_, MAGNETOMETER_ADDRESS, I2C_TIMEOUT_MS);
     if (result != ESP_OK) {
+        ESP_LOGE(
+            TAG,
+            "magnetometer probe failed at 0x%02X: %s (0x%x)",
+            MAGNETOMETER_ADDRESS,
+            esp_err_to_name(result),
+            static_cast<unsigned>(result));
+        scanI2cBus(bus_);
         return result;
     }
+    ESP_LOGI(TAG, "magnetometer detected at 0x%02X", MAGNETOMETER_ADDRESS);
 
     i2c_device_config_t accelerometer_config{};
     accelerometer_config.dev_addr_length = I2C_ADDR_BIT_LEN_7;
@@ -78,6 +125,8 @@ esp_err_t IMUDriver::init()
     accelerometer_config.scl_speed_hz = I2C_FREQUENCY_HZ;
     result = i2c_master_bus_add_device(bus_, &accelerometer_config, &accelerometer_);
     if (result != ESP_OK) {
+        ESP_LOGE(TAG, "failed to attach accelerometer: %s (0x%x)",
+                 esp_err_to_name(result), static_cast<unsigned>(result));
         return result;
     }
 
@@ -87,6 +136,8 @@ esp_err_t IMUDriver::init()
     magnetometer_config.scl_speed_hz = I2C_FREQUENCY_HZ;
     result = i2c_master_bus_add_device(bus_, &magnetometer_config, &magnetometer_);
     if (result != ESP_OK) {
+        ESP_LOGE(TAG, "failed to attach magnetometer: %s (0x%x)",
+                 esp_err_to_name(result), static_cast<unsigned>(result));
         return result;
     }
 
@@ -110,6 +161,12 @@ esp_err_t IMUDriver::init()
     }
 
     healthy_ = (result == ESP_OK);
+    if (healthy_) {
+        ESP_LOGI(TAG, "LSM303 accelerometer and magnetometer configured successfully");
+    } else {
+        ESP_LOGE(TAG, "sensor register configuration failed: %s (0x%x)",
+                 esp_err_to_name(result), static_cast<unsigned>(result));
+    }
     return result;
 }
 
@@ -174,6 +231,7 @@ esp_err_t IMUDriver::readHeadingDeg(float& heading_deg) const
     const float calibrated_x = (magnetic_field.x - magnetic_offset_ut_.x) * magnetic_scale_.x;
     const float calibrated_y = (magnetic_field.y - magnetic_offset_ut_.y) * magnetic_scale_.y;
     if (calibrated_x == 0.0f && calibrated_y == 0.0f) {
+        ESP_LOGE(TAG, "invalid magnetic sample: calibrated X and Y are both zero");
         return ESP_ERR_INVALID_RESPONSE;
     }
 

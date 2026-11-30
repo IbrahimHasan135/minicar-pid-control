@@ -5,6 +5,11 @@
 
 #include "config/PIDConfig.hpp"
 #include "config/RobotConfig.hpp"
+#include "esp_log.h"
+
+namespace {
+constexpr char TAG[] = "HeadingService";
+}
 
 namespace minicar::service {
 
@@ -20,6 +25,16 @@ esp_err_t HeadingService::init()
     esp_err_t result = imu_.init();
     if (result == ESP_OK) {
         result = imu_.readHeadingDeg(absolute_heading_deg_);
+        if (result == ESP_OK) {
+            ESP_LOGI(TAG, "initial heading read successfully: %.2f deg",
+                     static_cast<double>(absolute_heading_deg_));
+        } else {
+            ESP_LOGE(TAG, "initial heading read failed: %s (0x%x)",
+                     esp_err_to_name(result), static_cast<unsigned>(result));
+        }
+    } else {
+        ESP_LOGE(TAG, "IMU initialization failed: %s (0x%x)",
+                 esp_err_to_name(result), static_cast<unsigned>(result));
     }
 
     initialized_ = (result == ESP_OK);
