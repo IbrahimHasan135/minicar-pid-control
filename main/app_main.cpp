@@ -163,7 +163,7 @@ extern "C" void app_main(void)
 
     publishStartupTelemetry(
         telemetry_queue,
-        "RGBC experiment: selected speed profile, 3 m, samples every 0.2 m");
+        "RGBC experiment: continuous 3 m run; snapshots at 0/1/2/3 m");
     if (!application::Mission::enqueueRgbcExperimentMission(motion_queue)) {
         ESP_LOGE(TAG, "failed to enqueue RGBC experiment mission");
         motor_service.stopMotor();

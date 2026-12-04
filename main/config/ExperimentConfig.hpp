@@ -18,7 +18,8 @@ constexpr float V2_SPEED_MPS = 0.40f;
 constexpr float V3_SPEED_MPS = 0.60f;
 constexpr float RUN_DISTANCE_M = 3.0f;
 constexpr float RGBC_WARMUP_SECONDS = 1.0f;
-constexpr float RGBC_SAMPLE_SPACING_M = 0.20f;
+// Capture the latest continuously refreshed RGBC sample at 0, 1, 2 and 3 m.
+constexpr float RGBC_SAMPLE_SPACING_M = 1.0f;
 constexpr std::uint32_t RGBC_MAX_SAMPLE_AGE_MS = 500;
 
 constexpr float activeSpeedMps()

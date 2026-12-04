@@ -155,8 +155,7 @@ void MotionLoopTask::startMove(const model::MotionCommand& command)
     heading_service_.resetController();
     ++rgbc_run_id_;
     rgbc_samples_queued_ = 0;
-    next_rgbc_sample_distance_m_ =
-        config::experiment::RGBC_SAMPLE_SPACING_M;
+    next_rgbc_sample_distance_m_ = 0.0f;
     rgbc_experiment_active_ = command.value > 0.0f;
     last_rgbc_wait_log_tick_ = 0;
 
@@ -600,7 +599,9 @@ void MotionLoopTask::publishRgbcDistanceSamples(
     model::NavigationSample sample{};
     const std::uint32_t now_ms = static_cast<std::uint32_t>(
         xTaskGetTickCount() * portTICK_PERIOD_MS);
-    const bool sample_available = rgbc_sample_store_.latest(sample);
+    // Freeze UART replacement only while this checkpoint snapshot is copied
+    // and queued. The motor loop never waits for the broker/network.
+    const bool sample_available = rgbc_sample_store_.freezeLatest(sample);
     const bool sample_fresh = sample_available &&
         (now_ms - sample.received_at_ms) <=
             config::experiment::RGBC_MAX_SAMPLE_AGE_MS;
@@ -608,6 +609,7 @@ void MotionLoopTask::publishRgbcDistanceSamples(
         sample.values[0].valid && sample.values[1].valid &&
         sample.values[2].valid && sample.values[3].valid;
     if (!values_valid) {
+        rgbc_sample_store_.resumeUpdates();
         const TickType_t now_tick = xTaskGetTickCount();
         if ((now_tick - last_rgbc_wait_log_tick_) >= pdMS_TO_TICKS(500)) {
             ESP_LOGW(
@@ -653,6 +655,7 @@ void MotionLoopTask::publishRgbcDistanceSamples(
         static_cast<unsigned long>(now_ms - sample.received_at_ms));
     if (payload_length <= 0 ||
         static_cast<std::size_t>(payload_length) >= sizeof(payload)) {
+        rgbc_sample_store_.resumeUpdates();
         ESP_LOGE(kTag, "RGBC milestone JSON formatting failed");
         return;
     }
@@ -661,9 +664,11 @@ void MotionLoopTask::publishRgbcDistanceSamples(
             config::navigation_serial::MQTT_NAVIGATION_TOPIC,
             payload,
             0)) {
+        rgbc_sample_store_.resumeUpdates();
         ESP_LOGW(kTag, "RGBC milestone MQTT queue full; retrying");
         return;
     }
+    rgbc_sample_store_.resumeUpdates();
 
     ++rgbc_samples_queued_;
     ESP_LOGI(
